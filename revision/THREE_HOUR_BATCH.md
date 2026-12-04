@@ -59,6 +59,14 @@ controls use the spectral readout and remove the spectral auxiliary loss at
 seeds 42, 123 and 231. Keep the old evidence separately. Inspect the Qwen
 failure logs before using another paid slot for it.
 
+On fresh runs, `--fast-inputs` enables NumPy graph packing and trims
+right padding for CodeBERT and C4-adapted. This does not change the token
+cache, batch sizes or loss. The runner records the input mode and checks it
+when resuming a local checkpoint. Compare optimizer steps per minute with
+the default path on the same GPU before making a throughput claim. The
+optional `atcoder_without_hard_negative_seed*_f1_v1` jobs test another
+single-loss removal under the same F1 selection protocol.
+
 The `matrix` profile carries the complete training matrix and the focused
 transfer design. The `all` inventory also includes analysis, optional
 transfer candidates, and archived variants. Those are alternatives and

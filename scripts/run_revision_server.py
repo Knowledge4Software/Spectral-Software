@@ -95,9 +95,9 @@ def make_catalog(external="c4_adapted", sibling="mean_max"):
     for seed in SEEDS:
         path = Path(f"07_atcoder_readout_check_v1/atcoder_mean_max_classification_only_seed{seed}_readout_check_v1.ipynb")
         for arm, tag in (("mean_max", "full_objective_v1"), ("auxiliary_half", "f1_v1"),
-                         ("without_spectral", "f1_v1")):
+                         ("without_spectral", "f1_v1"), ("without_hard_negative", "f1_v1")):
             job_id = f"atcoder_{arm}_seed{seed}_{tag}"
-            group = "loss_experiment" if arm == "without_spectral" else "atcoder_followup"
+            group = "loss_experiment" if arm.startswith("without_") else "atcoder_followup"
             jobs[job_id] = row(path, group, {"ARM": arm}, job_id=job_id)
 
     # Complete the exploratory architecture/loss matrix on the other two datasets
@@ -343,8 +343,12 @@ def run_worker(spec):
         exec(cell, ns)
         if i == 1:
             ns.update(settings)
+        if i == 2 and spec.get("fast_inputs") and job["gpu"] and "_sources" in ns:
+            from revision_fast_inputs import install_fast_inputs
+            install_fast_inputs(trim_right_padding=ns.get("METHOD") in {"codebert", "c4_adapted"})
     report = ns.get("summary", ns.get("status"))
-    result = {"job": job["id"], "finished_at": time.time(), "final_test": spec["final"]}
+    result = {"job": job["id"], "finished_at": time.time(), "final_test": spec["final"],
+              "fast_inputs": spec.get("fast_inputs", False)}
     if isinstance(report, dict):
         result["status"] = report.get("status", "execution_finished")
         result["complete"] = report.get("complete", result["status"] == "complete")
@@ -484,6 +488,13 @@ def launch(job, args, inputs, device):
             "bundle": str(bundle) if bundle else None, "final": args.final,
             "session_hours": session_hours}
     spec_path = work / "server-job.json"
+    previous_spec = usable_json(spec_path)
+    if job["gpu"] and not args.final and list(work.rglob("progress.pt")):
+        if bool(previous_spec.get("fast_inputs")) != args.fast_inputs:
+            raise ValueError(f"{job['id']}: use the same input mode when resuming")
+    if args.fast_inputs and overrides.get("RESUME_CHECKPOINT"):
+        raise ValueError("Use the original input mode when importing an external checkpoint")
+    spec["fast_inputs"] = args.fast_inputs and not args.final
     write_record(spec_path, spec)
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
@@ -622,6 +633,8 @@ def cli():
                         help="prioritize incomplete local checkpoints before fresh jobs")
     parser.add_argument("--gpu-telemetry", action="store_true",
                         help="sample NVIDIA utilization, VRAM and power every five seconds")
+    parser.add_argument("--fast-inputs", action="store_true",
+                        help="use NumPy graph batching and trim CodeBERT-family right padding")
     parser.add_argument("--session-hours", type=float)
     parser.add_argument("--lease-hours", type=float, help="remaining rental time; leave 15 minutes for export")
     parser.add_argument("--idle-minutes", type=float, default=25,
