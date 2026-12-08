@@ -466,7 +466,10 @@ def launch(job, args, inputs, device):
             return job["id"], "waiting_for_next_lease"
         session_hours = min(available, session_hours or 10)
     elif args.hard_deadline:
-        session_hours = min(10, 0.75 + (args.hard_deadline - time.monotonic()) / 3600)
+        available = args.hard_deadline - time.monotonic()
+        if available < getattr(args, "minimum_admission_seconds", 0):
+            return job["id"], "waiting_for_next_lease"
+        session_hours = min(10, 0.75 + (available - getattr(args, "checkpoint_grace_seconds", 0)) / 3600)
     overrides = dict(inputs.get(job["id"], {}))
     unknown = set(overrides) - OVERRIDES
     if unknown:
@@ -537,7 +540,8 @@ def run_queue(jobs, args, catalog):
         args.deadline = (time.monotonic() + (args.lease_hours - 0.25) * 3600
                          if args.lease_hours is not None else None)
         auto_analysis = args.profile in {"lease", "fresh"} and not args.final
-        args.hard_deadline = args.deadline - 600 if auto_analysis else args.deadline
+        args.hard_deadline = (args.deadline - 600 if auto_analysis else
+                              getattr(args, "absolute_training_deadline", None) or args.deadline)
         failures = 0
         def lane(device, queue, settings=args):
             results = []

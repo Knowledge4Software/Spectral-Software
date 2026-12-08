@@ -40,9 +40,13 @@ def main():
         return 0
     if args.funded_until is None:
         parser.error("--funded-until is required for training")
-    args.lease_hours = (args.funded_until - time.time()) / 3600
-    if args.lease_hours <= 1:
-        parser.error("Remaining time does not cover the runner's 60-minute reserve")
+    remaining = args.funded_until - time.time()
+    if remaining < 600:
+        parser.error("Less than ten minutes remain before the training cutoff")
+    args.lease_hours = None
+    args.absolute_training_deadline = time.monotonic() + remaining
+    args.minimum_admission_seconds = 600
+    args.checkpoint_grace_seconds = 120
     roster = [job for job in roster if not checkpoint_complete(args.output, job["id"])]
     if not roster:
         return 0

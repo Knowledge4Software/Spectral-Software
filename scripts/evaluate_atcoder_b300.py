@@ -106,6 +106,20 @@ def analyze(output, deadline):
             "difference": report[bce]["difference_a_minus_b"] - report[full]["difference_a_minus_b"],
             "ci95_percentile": np.quantile(draws[0] - draws[1], [.025, .975]).tolist(),
         }
+    required = {
+        "spectral_objective": ("bce_minus_full_spectral",),
+        "bce_readout": ("spectral_minus_meanmax_bce",),
+        "atcoder_factorial": ("spectral_minus_meanmax_bce", "spectral_minus_meanmax_full",
+                             "bce_minus_full_meanmax", "bce_minus_full_spectral", "interaction"),
+        "hard_negative": ("no_hard_negative_minus_full",),
+    }
+    ready = {name: all(key in report and report[key].get("status") != "incomplete_session_budget"
+                       for key in keys) for name, keys in required.items()}
+    write_json(output / "paper-readiness.json", {
+        "ready_to_report": ready,
+        "evaluated_seeds": {arm: sorted(seeds.get(arm, set())) for arm in ROSTER},
+        "required_seeds": list(SEEDS),
+    })
     write_json(output / "summary.json", {"per_seed": per_seed, "paired_f1": report})
 
 

@@ -10,11 +10,6 @@ shift 4
 mkdir -p "$output"
 eval_until=$((funded_until - 600))
 train_until=$((funded_until - 1500))
-python -m scripts.run_atcoder_b300 verify --data "$data_root" --output "$output"
-python -m scripts.evaluate_atcoder_b300 --audit-only \
-  --data "$data_root/atcoder_revision_common_support_v2" \
-  --training "$output" --output "$output/_paper" --prior-spectral "$prior"
-
 python - <<'PY'
 import torch
 assert torch.cuda.device_count() == 8

@@ -59,10 +59,10 @@ the budget deadline, whichever comes first.
 
 ## Stage before booking
 
-1. Clone https://github.com/Knowledge4Software/Spectral-Software.git at
-   679d81591a495f32f3b94678a50cc26fd1bc51f2. Copy the supplied scripts from
-   /data/workspace/spectra-b300/kit/scripts into the checkout. The kit's
-   prior-spectral directory contains six frozen spectral prediction exports.
+1. Clone https://github.com/Knowledge4Software/Spectral-Software.git using
+   the atcoder-b300-handoff branch in persistent storage. Record its commit.
+   Use that checkout for code and the kit's prior-spectral directory for the
+   six frozen spectral exports. Use that directory as PRIOR_SPECTRAL.
 2. Use the audited AtCoder bundle fetched from the relay in the steps above.
    The original repository-format archive SHA-256 is
    3525d3a750d395fd912da6879f96986dc4d9fa639fd78293c4c542c7d62d7318.
@@ -116,6 +116,13 @@ the budget deadline, whichever comes first.
 Make a fresh run ID. Stage the source, small AtCoder bundle, recovered job
 directories and prior-spectral exports to node scratch. Use the existing
 CUDA install if compatible, otherwise use bash scripts/setup_revision_server.sh.
+Complete preflight and write the detached assignment script before booking.
+On assignment, create staging directories immediately and overlap setup and
+transfers. Prefer a node image with CUDA PyTorch ready. Dispatch the primary
+AtCoder workers as soon as the CUDA checks pass. Optional diagnostics and
+publisher setup can proceed independently. Record assignment, setup, and
+first-worker timestamps.
+
 Start an independent workspace-side rsync loop before training, every ten
 minutes, excluding *.tmp. Retry transient copy failures. Use a detached
 node process with logs and a detached workspace copy-back and final-release
@@ -150,6 +157,12 @@ recovered, preserve that milestone and do the readout timing described
 below before deciding whether to release. Use an otherwise idle GPU and
 record both per-model result files.
 
+The training watchdog reserves the last 25 minutes for evaluation and export.
+Workers get two minutes for their graceful checkpoint stop before that
+watchdog. New jobs need at least ten minutes before the training cutoff.
+The evaluation stops ten minutes before the funded deadline to protect
+the final copy.
+
 The wrapper schedules registered AtCoder-only held-out inference after
 training. This inference is authorized for the fixed roster of completed
 checkpoints and uses six existing spectral exports. Keep held-out results
@@ -161,6 +174,13 @@ benchmark_atcoder_b300 with completed spectral BCE and mean/max BCE seed-42
 weights. This is model-only compute on common resident inputs. It does
 not measure C4 or preprocessing. Keep diagnostics and unfinished jobs
 visible in the manifest.
+
+Use NODE_OUTPUT/_paper/paper-readiness.json when selecting new manuscript
+results. Report the full 2 x 2 only if all three seeds in every cell and
+the paired interaction are complete. Report the three-seed BCE readout
+comparison independently if it and its paired analysis are complete.
+Keep unfinished factorial and hard-negative results in the private run
+manifest. Scope the paper's claims to completed evidence.
 
 If GitHub verification passed, use scripts/publish_server_results.py
 from the workspace with a unique gpu-results/<run-id> branch, remote
