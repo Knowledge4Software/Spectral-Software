@@ -6,20 +6,31 @@ audited dataset and the kit with the six frozen spectral exports are staged
 privately on the Spain relay at /srv/spectra-atcoder-b300. Use that relay
 in place of any attachment mentioned below.
 
-In the new Marshall workspace generate a fresh ED25519 key named
-~/.ssh/spectra_atcoder_pull. Return only its public key for read-only access.
-Verify the relay's RSA fingerprint against the value below before connecting.
-After the key is registered, fetch these files using rsync with BatchMode,
-IdentitiesOnly, strict host-key checking, and that key. The relay uses
-rrsync, so each remote path is relative to its restricted root:
+Before requesting a node, generate the pull key in the new workspace if
+it does not exist:
 
-    root@85.155.226.144:./SPECTRA-AtCoder-B300.zip
-    root@85.155.226.144:./atcoder_revision_common_support_v2.zip
+    install -d -m 700 ~/.ssh
+    test -f ~/.ssh/spectra_atcoder_pull || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/spectra_atcoder_pull -C spectra-atcoder-b300
+    cat ~/.ssh/spectra_atcoder_pull.pub
 
-Keep copies on persistent workspace storage. Verify the archive and
-unpacked data as described below, and run sha256sum -c SHA256SUMS in the
-extracted kit. The archive has a clean_data top-level directory. Extract
-it into the atcoder_revision_common_support_v2 directory.
+Return only the public key for read-only access. After it is registered,
+fetch the inputs in the workspace terminal:
+
+    set -euo pipefail
+    umask 077
+    root=/data/workspace/spectra-b300
+    mkdir -p "$root/downloads" "$root/kit" "$root/data/atcoder_revision_common_support_v2"
+    ssh-keyscan -T 10 -t rsa 85.155.226.144 > ~/.ssh/known_hosts.spectra_atcoder
+    test "$(ssh-keygen -lf ~/.ssh/known_hosts.spectra_atcoder | awk '{print $2}')" = 'SHA256:pwczETuMj2mzJ+u8MVJvFCa7V1Ie+QgyefzoSrzJUZM'
+    relay_ssh="ssh -i $HOME/.ssh/spectra_atcoder_pull -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts.spectra_atcoder"
+    for artifact in SPECTRA-AtCoder-B300.zip atcoder_revision_common_support_v2.zip; do
+      rsync -rt --partial -e "$relay_ssh" "root@85.155.226.144:./$artifact" "$root/downloads/"
+    done
+    cd "$root/downloads"
+    printf '%s  %s\n' 672ffa6f012f4f0078944be64c0b68e49836fefac0873edc8680ed5aa1b38ae3 SPECTRA-AtCoder-B300.zip 3525d3a750d395fd912da6879f96986dc4d9fa639fd78293c4c542c7d62d7318 atcoder_revision_common_support_v2.zip | sha256sum -c -
+    unzip -oq SPECTRA-AtCoder-B300.zip -d "$root/kit"
+    (cd "$root/kit" && sha256sum -c SHA256SUMS)
+    unzip -oq atcoder_revision_common_support_v2.zip -d "$root/data/atcoder_revision_common_support_v2"
 
 If the original Kaggle weights are unavailable after checking authorized
 storage, train the missing BCE and full-loss AtCoder mean/max cells from
@@ -48,15 +59,11 @@ the budget deadline, whichever comes first.
 
 ## Stage before booking
 
-1. Unzip the attached SPECTRA-AtCoder-B300.zip in persistent storage. Clone
-   https://github.com/Knowledge4Software/Spectral-Software.git at
-   679d81591a495f32f3b94678a50cc26fd1bc51f2. Copy the supplied scripts into the
-   checkout's scripts directory. The supplied prior-spectral directory
-   contains six frozen spectral prediction exports from the paper.
-2. Stage the audited AtCoder bundle at
-   /data/workspace/spectra-b300/data/atcoder_revision_common_support_v2.
-   Use the attached audited ZIP, if provided, or recover the prior
-   atcoder-revision-common-support-v2 bundle from authorized storage.
+1. Clone https://github.com/Knowledge4Software/Spectral-Software.git at
+   679d81591a495f32f3b94678a50cc26fd1bc51f2. Copy the supplied scripts from
+   /data/workspace/spectra-b300/kit/scripts into the checkout. The kit's
+   prior-spectral directory contains six frozen spectral prediction exports.
+2. Use the audited AtCoder bundle fetched from the relay in the steps above.
    The original repository-format archive SHA-256 is
    3525d3a750d395fd912da6879f96986dc4d9fa639fd78293c4c542c7d62d7318.
    Kaggle wrapper archives can have different hashes. Use
