@@ -182,6 +182,15 @@ def worker(args):
         raise ValueError("Missing training or validation graph endpoints")
     original_predict = train.predict
     if args.job in (REPLAY, *REPLAY_REPEATS):
+        audit = work / "validation-replay"
+        audit.mkdir(exist_ok=True)
+        roster_path = audit / "validation-pairs.csv"
+        pairs = frames["valid"][["pair_id", "label"]].to_csv(index=False).encode()
+        if roster_path.exists() and roster_path.read_bytes() != pairs:
+            raise ValueError("Validation pair order changed")
+        temp = roster_path.with_suffix(".tmp")
+        temp.write_bytes(pairs)
+        temp.replace(roster_path)
         train.predict = capture_predictions(original_predict, work, config)
     try:
         train.train_session(frames, graphs, config, model, losses, work,
@@ -329,9 +338,12 @@ def evaluate(args, refs):
             break
         print(key, result["test"], flush=True)
     scores = report / "scores"
-    runs = [json.loads(p.read_text()) for p in sorted(scores.glob("*/final_test.json"))]
+    runs = [json.loads(p.read_text()) for p in sorted(scores.glob("*/final_test.json"))
+            if p.parent.name in frozen]
     grid_scores = {key for key, _, snap in pending if snap is None and (scores / key / "final_test.json").is_file()}
     comparisons = {}
+    summary = report / "summary.json"
+    write_json(summary, {"runs": runs, "paired_f1": comparisons})
     for readout in ("spectral", "mean_max"):
         for weight in (0, FULL / 2):
             required = {grid_id(readout, w, seed) for w in (weight, FULL) for seed in SEEDS}
@@ -339,7 +351,7 @@ def evaluate(args, refs):
                 a, b = f"{readout}_weight_{weight:g}", f"{readout}_weight_{FULL:g}"
                 comparisons[f"{a}_minus_full"] = paired_comparison(
                     scores, a, b, report / f"{a}_minus_full", metric="F1", clock=clock)
-    write_json(report / "summary.json", {"runs": runs, "paired_f1": comparisons})
+                write_json(summary, {"runs": runs, "paired_f1": comparisons})
 
 
 def main():
