@@ -124,6 +124,8 @@ def capture_predictions(original_predict, work, config):
             candidate = (result[rule], result[secondary], -epoch)
             snapshot = audit / f"selected-{rule}.pt"
             previous = train._load_checkpoint(snapshot, "cpu") if snapshot.exists() else None
+            # Equality can occur when a winning snapshot reached disk before
+            # its cursor. Across distinct epochs the earlier exact tie wins.
             improved = previous is None or candidate >= tuple(previous["score"])
             bad_epochs = 0 if improved else decision.get("bad_epochs", 0) + 1
             if improved:
