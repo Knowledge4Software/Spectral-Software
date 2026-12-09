@@ -15,6 +15,28 @@ The full hard-negative coefficient is 0.20. The zero and half-weight cells set i
 
 Each archived progress checkpoint is about 48 MB. A replay uses up to 6 MB for 100 float32 validation exports and about 24 MB for two model snapshots, in addition to its progress checkpoint. Allow at least 3 GB each on scratch and persistent storage for the batch, temporary checkpoint writes and score exports, in addition to code, data and environment. Historical T4 training plus validation took 3.96 and 1.28 hours. The B300 runtime for this batch is unknown.
 
+## Spare-GPU work
+
+After the weight grid, missing references, and original-protocol replay
+repeats, the lease launcher automatically admits seven additional jobs
+on free GPUs, subject to the same training cutoff. The first three
+are spectral/full selection replays with a fixed 40-epoch budget
+(seeds 42, 123, 231). Patience is set to 40 for these runs so training
+can continue through the shared budget. Offline selection applies the
+original 10-epoch patience to both rules and separately reports the
+unrestricted best epoch within the observed trajectory. The fixed-budget
+runs use the same audited data and loss weights as the reproduction.
+
+The last four are single-seed validation probes at hard-negative
+weights 0.05 and 0.15 for spectral and mean/max, all using seed 42.
+They provide an exploratory view between the primary grid values.
+All seven additional jobs are validation-only and stay outside the
+held-out factorial and paired primary comparisons. Preserve partially
+completed artifacts. The launcher retains the 25-minute evaluation
+and export reserve. With all nine archived references available, the
+queue holds 19 jobs including the seven additional jobs. If only the
+three staged spectral/full references are available, it holds 25.
+
 ## Marshall
 
 Use the `atcoder-final-followup` GitHub branch of Knowledge4Software/Spectral-Software. Pin its resolved commit in a fresh run directory. Reuse the audited AtCoder data and prior verified same-workspace output at `/data/workspace/spectra-b300/runs/20261208T152113Z-12be8b6/output` if accessible. The Spain relay already has the audited dataset. It also has the three spectral full reference ZIPs under `final-followup/phase06/` in its existing restricted root. Use the existing handoff's RSA fingerprint and restricted read-only rsync. Verify the archive's published dataset hash and the phase-06 SHA256SUMS. A new workspace needs its own authorized read key. No other dataset is required.

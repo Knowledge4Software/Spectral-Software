@@ -27,8 +27,16 @@ from spectral_code.revision.versioning import training_implementation_hash
 SEEDS = (42, 123, 231)
 REPLAY = "atcoder_selection_replay_spectral_full_seed42"
 REPLAY_REPEATS = tuple(f"atcoder_selection_replay_spectral_full_seed{s}" for s in (123, 231))
+FIXED_REPLAYS = {f"atcoder_selection_fixed40_spectral_full_seed{s}": s for s in (42, 123, 231)}
 RULES = ("F1", "Accuracy")
 FULL = train.LOSS_WEIGHTS["hard_negative_weight"]
+WEIGHT_PROBES = {
+    f"atcoder_hard_negative_probe_{readout}_{label}_seed42": (readout, weight, 42)
+    for readout in ("spectral", "mean_max")
+    for label, weight in (("quarter", FULL / 4), ("three_quarters", round(FULL * 3 / 4, 8)))
+}
+REPLAY_JOBS = (REPLAY, *REPLAY_REPEATS, *FIXED_REPLAYS)
+BACKFILL = (*FIXED_REPLAYS, *WEIGHT_PROBES)
 
 
 def grid_id(readout, weight, seed):
@@ -43,6 +51,8 @@ def roster():
         for seed in SEEDS:
             jobs[grid_id(readout, weight, seed)] = (readout, weight, seed)
     jobs.update({job: ("spectral", FULL, seed) for job, seed in zip(REPLAY_REPEATS, (123, 231))})
+    jobs.update({job: ("spectral", FULL, seed) for job, seed in FIXED_REPLAYS.items()})
+    jobs.update(WEIGHT_PROBES)
     return jobs
 
 
@@ -53,6 +63,8 @@ def checkpoint_path(output, job):
 def config_for(job, hours=10):
     readout, weight, seed = roster()[job]
     config = RunConfig(dataset="atcoder", seed=seed, selection_metric="F1", session_hours=hours)
+    if job in FIXED_REPLAYS:
+        config = replace(config, max_epochs=40, patience=40)
     model = RevisionModelConfig(pooling=readout)
     return config, model, {**train.LOSS_WEIGHTS, "hard_negative_weight": weight}
 
@@ -87,7 +99,8 @@ def read_references(path):
             for job, entry in json.loads(path.read_text()).items()}
     allowed = {
         job for job, (readout, weight, _) in roster().items()
-        if job.startswith("atcoder_hard_negative_") and (weight == FULL or (readout == "spectral" and weight == 0))
+        if job not in REPLAY_JOBS and job not in WEIGHT_PROBES
+        and (weight == FULL or (readout == "spectral" and weight == 0))
     }
     receipt = path.with_name("reference-sha256.json")
     hashes = json.loads(receipt.read_text()) if receipt.is_file() else {}
@@ -138,7 +151,7 @@ def capture_predictions(original_predict, work, config):
     return capture
 
 
-def validation_replay(work, labels, state):
+def validation_replay(work, labels, state, *, patience=None):
     audit = work / "validation-replay"
     config = RunConfig(**state["training"])
     observed = [row["epoch"] for row in state["history"]]
@@ -158,13 +171,13 @@ def validation_replay(work, labels, state):
                 bad_epochs = 0
             else:
                 bad_epochs += 1
-            if epoch >= config.min_epochs and bad_epochs >= config.patience:
+            if patience is not None and epoch >= config.min_epochs and bad_epochs >= patience:
                 break
         decisions[rule] = {"selected_epoch": best[1], "validation": best[2],
                            "last_eligible_epoch": epoch,
                            "terminated_within_observed_history": (
                                epoch == config.max_epochs or
-                               (epoch >= config.min_epochs and bad_epochs >= config.patience))}
+                               (patience is not None and epoch >= config.min_epochs and bad_epochs >= patience))}
     return decisions
 
 
@@ -173,9 +186,12 @@ def report_replay(work):
     if not state["history"]:
         raise ValueError("No completed validation epochs are available")
     pairs = pd.read_csv(work / "validation-replay" / "validation-pairs.csv")
-    decisions = validation_replay(work, pairs.label.to_numpy(), state)
+    labels = pairs.label.to_numpy()
+    decisions = validation_replay(work, labels, state, patience=RunConfig().patience)
     report = {"complete_training": state["complete"], "observed_epochs": len(state["history"]),
               "decisions": decisions}
+    if work.parent.name in FIXED_REPLAYS:
+        report["best_over_observed_budget"] = validation_replay(work, labels, state)
     write_json(work / "selection-replay.json", report)
     return report
 
@@ -196,7 +212,7 @@ def worker(args):
     if pair_code_ids(frames["train"], frames["valid"]) - graphs.keys():
         raise ValueError("Missing training or validation graph endpoints")
     original_predict = train.predict
-    if args.job in (REPLAY, *REPLAY_REPEATS):
+    if args.job in REPLAY_JOBS:
         audit = work / "validation-replay"
         audit.mkdir(exist_ok=True)
         roster_path = audit / "validation-pairs.csv"
@@ -212,7 +228,7 @@ def worker(args):
                             data_hash=DATA_HASH, clock=clock, experiment_label=args.job)
     finally:
         train.predict = original_predict
-    if args.job in (REPLAY, *REPLAY_REPEATS):
+    if args.job in REPLAY_JOBS and (work / "progress.pt").is_file():
         state = train._load_checkpoint(work / "progress.pt", "cpu")
         if state["history"]:
             report_replay(work)
@@ -220,11 +236,13 @@ def worker(args):
 
 def schedule(args, refs):
     jobs = [job for job, (readout, weight, _) in roster().items()
-            if job not in refs and (args.include_missing_references or job == REPLAY
+            if job not in refs and job not in BACKFILL and (args.include_missing_references or job == REPLAY
             or weight == FULL / 2 or (readout == "mean_max" and weight == 0))]
     if args.replay_repeats:
         jobs.extend(job for job in REPLAY_REPEATS if job not in jobs)
     jobs = [job for job in jobs if job not in REPLAY_REPEATS or args.replay_repeats]
+    if args.backfill:
+        jobs.extend(BACKFILL)
     if args.single_run:
         jobs = [REPLAY]
     devices = args.gpus.split(",")
@@ -277,6 +295,8 @@ def evaluate(args, refs):
     frozen = {}
     pending = []
     for job in roster():
+        if job in BACKFILL:
+            continue
         path = refs.get(job, checkpoint_path(args.output, job))
         if not path.is_file() or (job not in refs and
                 not server.usable_json(path.with_name("status.json")).get("complete")):
@@ -286,7 +306,8 @@ def evaluate(args, refs):
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         if job in (REPLAY, *REPLAY_REPEATS):
             audit = path.parent / "validation-replay"
-            decisions = validation_replay(path.parent, frames["valid"].label.to_numpy(), state)
+            decisions = validation_replay(path.parent, frames["valid"].label.to_numpy(), state,
+                                          patience=RunConfig(**state["training"]).patience)
             for rule, item in decisions.items():
                 snapshot = audit / f"selected-{rule}.pt"
                 chosen = train._load_checkpoint(snapshot, "cpu")
@@ -379,11 +400,12 @@ def main():
     parser.add_argument("--include-missing-references", action="store_true")
     parser.add_argument("--single-run", action="store_true", help="Run the priority seed-42 reproduction alone")
     parser.add_argument("--replay-repeats", action="store_true", help="Backfill with seed-123/231 replay if time permits")
+    parser.add_argument("--backfill", action="store_true", help="Queue validation-only fixed-budget replays and weight probes")
     parser.add_argument("--freeze-test", action="store_true")
     args = parser.parse_args()
     args.output = args.output.resolve()
     if args.command == "replay":
-        if args.job not in (REPLAY, *REPLAY_REPEATS):
+        if args.job not in REPLAY_JOBS:
             parser.error("Replay requires a registered selection-replay job")
         print(json.dumps(report_replay(checkpoint_path(args.output, args.job).parent), indent=2))
         return

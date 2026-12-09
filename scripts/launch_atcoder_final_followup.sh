@@ -22,7 +22,7 @@ for i in range(8):
 PY
 
 python -m scripts.atcoder_final_followup train --data "$data_root" \
-    --output "$output" --until "$train_until" --replay-repeats "$@"
+    --output "$output" --until "$train_until" --replay-repeats --backfill "$@"
 
 remaining=$((eval_until - $(date -u +%s)))
 if (( remaining > 0 )); then
