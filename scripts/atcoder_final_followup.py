@@ -284,7 +284,7 @@ def evaluate(args, refs):
         state = grid_state(path, job)
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if job == REPLAY:
+        if job in (REPLAY, *REPLAY_REPEATS):
             audit = path.parent / "validation-replay"
             decisions = validation_replay(path.parent, frames["valid"].label.to_numpy(), state)
             for rule, item in decisions.items():
@@ -334,8 +334,10 @@ def evaluate(args, refs):
             chosen = train._load_checkpoint(snapshot, "cpu")
             state.update(best_model=chosen["weights"], best_epoch=chosen["epoch"],
                          best_threshold=chosen["valid"]["Threshold"])
-        readout, weight, _ = roster()[key if snapshot is None else REPLAY]
-        family = key if snapshot is not None else f"{readout}_weight_{weight:g}"
+        family = key
+        if snapshot is None:
+            readout, weight, _ = roster()[key]
+            family = f"{readout}_weight_{weight:g}"
         state.update(arm=family, identity=fingerprint({"source": state["identity"], "selection": frozen[key]}))
         # Evaluation-only shadow retains source metadata and the selected weights.
         shadow = report / "evaluation-checkpoint.pt"
