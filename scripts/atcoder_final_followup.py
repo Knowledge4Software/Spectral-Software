@@ -11,6 +11,7 @@ import sys
 import time
 
 import numpy as np
+import pandas as pd
 import torch
 
 from scripts import run_revision_server as server
@@ -167,6 +168,18 @@ def validation_replay(work, labels, state):
     return decisions
 
 
+def report_replay(work):
+    state = train._load_checkpoint(work / "progress.pt", "cpu")
+    if not state["history"]:
+        raise ValueError("No completed validation epochs are available")
+    pairs = pd.read_csv(work / "validation-replay" / "validation-pairs.csv")
+    decisions = validation_replay(work, pairs.label.to_numpy(), state)
+    report = {"complete_training": state["complete"], "observed_epochs": len(state["history"]),
+              "decisions": decisions}
+    write_json(work / "selection-replay.json", report)
+    return report
+
+
 def worker(args):
     torch.set_num_threads(4)
     install_progress()
@@ -202,11 +215,7 @@ def worker(args):
     if args.job in (REPLAY, *REPLAY_REPEATS):
         state = train._load_checkpoint(work / "progress.pt", "cpu")
         if state["history"]:
-            decisions = validation_replay(work, frames["valid"].label.to_numpy(), state)
-            write_json(work / "selection-replay.json", {
-                "complete_training": state["complete"], "observed_epochs": len(state["history"]),
-                "decisions": decisions,
-            })
+            report_replay(work)
 
 
 def schedule(args, refs):
@@ -358,8 +367,8 @@ def evaluate(args, refs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("verify", "train", "worker", "evaluate"))
-    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("command", choices=("verify", "train", "worker", "replay", "evaluate"))
+    parser.add_argument("--data", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--references", type=Path)
     parser.add_argument("--until", type=float)
@@ -370,7 +379,15 @@ def main():
     parser.add_argument("--replay-repeats", action="store_true", help="Backfill with seed-123/231 replay if time permits")
     parser.add_argument("--freeze-test", action="store_true")
     args = parser.parse_args()
-    args.data, args.output = args.data.resolve(), args.output.resolve()
+    args.output = args.output.resolve()
+    if args.command == "replay":
+        if args.job not in (REPLAY, *REPLAY_REPEATS):
+            parser.error("Replay requires a registered selection-replay job")
+        print(json.dumps(report_replay(checkpoint_path(args.output, args.job).parent), indent=2))
+        return
+    if args.data is None:
+        parser.error("--data is required")
+    args.data = args.data.resolve()
     if args.command in {"train", "worker"} and args.until is None:
         parser.error("--until must be an absolute UTC Unix timestamp")
     if args.command == "worker":

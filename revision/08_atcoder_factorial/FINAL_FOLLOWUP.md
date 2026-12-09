@@ -45,3 +45,10 @@ Training writes `progress.pt`, `status.json`, logs and `selection-replay.json` f
 ```bash
 CUDA_VISIBLE_DEVICES="" python -m scripts.atcoder_final_followup evaluate --data "$DATA_ROOT" --output "$NEW_OUTPUT" --references "$RESTORE/references.json" --freeze-test
 ```
+
+After an interruption, a validation-only replay can be regenerated from
+the persisted observed epochs. It needs no GPU or dataset extraction.
+
+```bash
+python -m scripts.atcoder_final_followup replay --output "$NEW_OUTPUT" --job atcoder_selection_replay_spectral_full_seed42
+```
